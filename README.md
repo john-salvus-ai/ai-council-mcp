@@ -1,87 +1,100 @@
 # AI Council MCP
 
-Connect any MCP host (Claude.ai custom connectors, Claude Desktop, Cursor, ChatGPT, Gemini) to the AI Council so you can summon a multi-model debate from anywhere.
+Connect any MCP host (Claude.ai custom connectors, Claude Desktop, Claude Code, Cursor, Windsurf) to the AI Council. Summon a multi-model debate from anywhere.
 
-The server is hosted by Salvus AI. There is nothing to install. You only need an API key.
+The server is hosted by Salvus AI. **Nothing to install.** Just paste a URL.
 
 ---
 
 ## What you get
 
-Two MCP tools, exposed by the hosted server at `https://ai-council-rho.vercel.app/api/connect/mcp`:
+Two MCP tools exposed by the hosted server at `https://ai-council-rho.vercel.app/api/connect/mcp`:
 
 | Tool | What it does |
 | --- | --- |
-| `list_council_models` | Returns the full catalog of frontier models the council can seat (GPT 5.5, Opus 4.7, Gemini 3.1 Pro, Grok 4.3, Sonar, plus the cheaper Sonnet / Flash / o4-mini variants) along with the default 5-model panel. Call this first so you know what you can pick. |
-| `run_council` | Runs the council on a question. You can pass `modelIds` to choose which models sit on the panel, plus an optional `mode` (`open-debate`, `role-council`, `business-council`). Returns the Decision Brief plus every model's individual phase 1 and phase 2 response. |
+| `list_council_models` | Returns the full catalog of frontier models (GPT 5.5, Opus 4.7, Gemini 3.1 Pro, Grok 4.3, Sonar, plus cheaper Sonnet / Flash / o4-mini variants) and the default 5-model panel. The host LLM calls this first so it knows what to pick. |
+| `run_council` | Runs the council on a question. Pass `modelIds` to choose your panel, plus optional `mode` (`open-debate`, `role-council`, `business-council`). Returns the Decision Brief plus each model's individual phase 1 and phase 2 transcripts. |
 
-The host LLM (whichever AI you are talking to) is the one calling these tools, so it gets to pick the panel from the catalog. If you want a specific lineup, just tell your assistant which models to put on the council.
+Whichever AI you're talking to (Claude, Cursor's model, ChatGPT, etc.) calls these tools, so it picks the panel. If you want a specific lineup, just tell your assistant — *"Use the council with GPT 5.5, Opus 4.7, and Gemini 3.1 Pro on the panel."*
 
 ---
 
 ## Setup
 
-### 1. Get an API key
-
-1. Sign in at [https://ai-council-rho.vercel.app/council](https://ai-council-rho.vercel.app/council)
-2. Open the Account page
-3. Generate a new API key (it starts with `aic_live_`)
-4. Copy it. You will not see the full key again.
-
-API access requires the **Council Max (Business)** plan, or any paid plan with available run quota in the current period.
-
-### 2. Add it to your client
-
-#### Claude.ai (web or desktop) — Custom Connectors
+### Claude.ai (web or desktop) — Custom Connectors
 
 1. Open **Settings → Connectors → Add custom connector**
 2. **Name:** `AI Council`
 3. **Remote MCP server URL:** `https://ai-council-rho.vercel.app/api/connect/mcp`
-4. Expand **Advanced settings** and add this custom header:
-   - Header: `Authorization`
-   - Value: `Bearer aic_live_XXXXXXX` (paste your key here)
+4. Leave **OAuth Client ID / Secret blank** — the server registers Claude.ai automatically via Dynamic Client Registration
 5. Click **Add**
 
-You should now see `AI Council` listed under your connectors. Mention it in a conversation ("ask the AI Council whether we should…") and Claude will call `run_council` for you.
+Click the new connector. Claude.ai will pop a browser window to `https://ai-council-rho.vercel.app/api/connect/authorize`. Sign into Salvus AI (Google or email), click **Authorize**, and you're done. Claude.ai stores a 30-day OAuth token; it'll refresh by re-prompting when it expires.
 
-#### Claude Desktop (stdio) — via `mcp-remote` bridge
+Then in a conversation, just say:
 
-Edit `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) or the equivalent on your OS:
+> Ask the AI Council whether we should ship the new pricing this quarter. Put GPT 5.5, Opus 4.7, and Gemini 3.1 Pro on the panel.
+
+### Claude Desktop — via `mcp-remote` bridge
+
+Claude Desktop only speaks stdio. Use [`mcp-remote`](https://www.npmjs.com/package/mcp-remote) to bridge:
+
+Edit `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS) or the equivalent:
 
 ```json
 {
   "mcpServers": {
     "ai-council": {
       "command": "npx",
-      "args": ["-y", "mcp-remote", "https://ai-council-rho.vercel.app/api/connect/mcp"],
-      "env": {
-        "AUTHORIZATION": "Bearer aic_live_XXXXXXX"
-      }
+      "args": ["-y", "mcp-remote", "https://ai-council-rho.vercel.app/api/connect/mcp"]
     }
   }
 }
 ```
 
-Restart Claude Desktop. The two tools will show up in the tools menu.
+Restart Claude Desktop. First tool call opens your browser for OAuth sign-in.
 
-#### Cursor / Windsurf / other Streamable HTTP clients
+### Claude Code — CLI
 
-Point them at the same URL (`https://ai-council-rho.vercel.app/api/connect/mcp`) with the same `Authorization: Bearer aic_live_...` header.
+```sh
+claude mcp add ai-council -- npx -y mcp-remote https://ai-council-rho.vercel.app/api/connect/mcp
+```
+
+First tool call opens your browser.
+
+### Cursor / Windsurf — Streamable HTTP
+
+`mcp.json`:
+
+```json
+{
+  "mcpServers": {
+    "ai-council": {
+      "url": "https://ai-council-rho.vercel.app/api/connect/mcp"
+    }
+  }
+}
+```
+
+First request bounces to the browser for OAuth.
 
 ---
 
-## How to use it from your host
+## How auth works
 
-Tell your assistant what you want, in plain English:
+OAuth 2.1 with PKCE per the MCP spec:
 
-> Ask the AI Council whether we should ship the new pricing this quarter or wait for the Q4 enterprise contracts to close. Put GPT 5.5, Opus 4.7, and Gemini 3.1 Pro on the panel.
+1. Client hits `/api/connect/mcp` with no token → 401 + `WWW-Authenticate` pointing at `/.well-known/oauth-protected-resource`
+2. Client fetches that → finds the auth server (us)
+3. Client fetches `/.well-known/oauth-authorization-server` → finds `/authorize`, `/token`, `/register` endpoints
+4. Client `POST /register` → gets `client_id` (no DB persistence, all stateless JWT)
+5. Client opens `/authorize?client_id=...&code_challenge=...` in the user's browser
+6. User signs into Salvus (Google or email), clicks Authorize on the consent screen
+7. We `302` back to the client's `redirect_uri?code=<jwt>`
+8. Client `POST /token` with code + PKCE verifier → gets a 30-day access token
+9. Client uses that as `Authorization: Bearer ...` on every MCP call
 
-The host model will:
-1. Call `list_council_models` to confirm the panel ids.
-2. Call `run_council` with your question and your chosen models.
-3. Show you the Decision Brief (verdict, confidence, agreements, dissent, risks, next step) plus each model's individual answers.
-
-If you do not specify a panel the council uses its cost-optimized 5-model default. You can also ask for the `business-council` mode to get pre-wired executive roles (Skeptical Investor, Customer Voice, CFO, Security Auditor, etc.) assigned automatically.
+Tokens are self-signed JWTs (HS256). Nothing is stored in your account except the council runs the host LLM triggers.
 
 ---
 
@@ -89,14 +102,12 @@ If you do not specify a panel the council uses its cost-optimized 5-model defaul
 
 The MCP server runs against your subscription. Each `run_council` call counts as one run.
 
-| Plan | Runs / month | Overage |
+| Plan | Runs / month | MCP / API access |
 | --- | --- | --- |
-| Free | 3 | not eligible for API/MCP |
-| Council ($20) | 20 | not eligible for API/MCP |
-| Council Pro ($49) | 60 | $0.50 / run over quota |
-| Council Max ($129) | 200 | $0.50 / run over quota |
-
-MCP access requires Pro or Max. Free and Starter accounts can still use the web app, but the connector will return `MCP access requires Council Max (Business) plan` until upgraded.
+| Free | 3 | not eligible |
+| Council ($20) | 20 | not eligible |
+| Council Pro ($49) | 60 | yes ($0.50 / run over quota) |
+| Council Max ($129) | 200 | yes ($0.50 / run over quota) |
 
 See [pricing](https://ai-council-rho.vercel.app/pricing) for the full breakdown.
 
@@ -104,19 +115,19 @@ See [pricing](https://ai-council-rho.vercel.app/pricing) for the full breakdown.
 
 ## Source
 
-The MCP server itself lives in the AI Council Next.js app (private repo) at `app/api/connect/[transport]/route.ts`. This public repository is just the install documentation.
+This repo is documentation only. The MCP server itself lives in the AI Council Next.js app (private):
 
-If you want the under-the-hood story, the server:
-- Uses [`mcp-handler`](https://www.npmjs.com/package/mcp-handler) with [`@modelcontextprotocol/sdk`](https://www.npmjs.com/package/@modelcontextprotocol/sdk) streamable-HTTP transport
-- Wraps the same Supabase edge function that powers the in-app council
-- Authenticates with the same `aic_live_...` keys as the REST `/api/v1/council` endpoint
+- `app/api/connect/[transport]/route.ts` — the streamable-HTTP MCP endpoint (mcp-handler + @modelcontextprotocol/sdk)
+- `app/api/connect/{authorize,token,register}/route.ts` — OAuth 2.1 endpoints
+- `app/.well-known/oauth-{protected-resource,authorization-server}/route.ts` — RFC 9728 + RFC 8414 metadata
+- `lib/mcp-oauth.ts` — JWT signing + PKCE verification
 
 ---
 
 ## Support
 
-- Issues with the MCP server: [open an issue here](https://github.com/john-salvus-ai/ai-council-mcp/issues)
-- Account / billing / API keys: email `hello@salvus-ai.com`
-- AI Council web app: [https://ai-council-rho.vercel.app](https://ai-council-rho.vercel.app)
+- MCP install issues: [open an issue](https://github.com/john-salvus-ai/ai-council-mcp/issues)
+- Billing / account: `hello@salvus-ai.com`
+- App: [https://ai-council-rho.vercel.app](https://ai-council-rho.vercel.app)
 
 Built by [Salvus AI](https://salvus-ai.com).
