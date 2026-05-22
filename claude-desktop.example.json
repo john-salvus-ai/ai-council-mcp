@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "ai-council": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://ai-council-rho.vercel.app/api/connect/mcp"],
+      "env": {
+        "AUTHORIZATION": "Bearer aic_live_REPLACE_WITH_YOUR_KEY"
+      }
+    }
+  }
+}
